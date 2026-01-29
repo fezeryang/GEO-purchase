@@ -545,9 +545,7 @@ const App: React.FC = () => {
 
       <nav className="fixed top-0 w-full z-40 bg-white/80 backdrop-blur-md border-b border-black/5">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="font-heading font-black text-xl tracking-tighter">
-            GEO<span className="text-red-600">.AI</span>
-          </div>
+          <img src={geoLogo} alt="GEO.AI" className="h-10 w-auto" />
           <button
             type="button"
             onClick={handlePurchaseClick}
