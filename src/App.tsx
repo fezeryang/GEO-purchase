@@ -1,164 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import geoLogo from "./assets/GEO.png";
+import { PageStage, PaymentMethod, PaymentStatus, OrderInfo, PaymentPrepare, PaymentStatusResponse, VerifyResponse } from "./types/payment";
+import { STORAGE_FORM, STORAGE_ORDER, STORAGE_PREF, STORAGE_ATTEMPTS, MAX_ATTEMPTS, USE_MOCKS } from "./config";
+import { createOrder as createOrderApi, preparePayment as preparePaymentApi, checkStatus as checkStatusApi, verifyPayment as verifyPaymentApi, buildRedirectUrl } from "./services/payment";
 
-type PageStage = "landing" | "form" | "payment" | "success" | "failure";
-type PaymentMethod = "alipay" | "wechat";
-type PaymentStatus = "pending" | "paid" | "failed" | "expired";
 
-type OrderInfo = {
-  order_id: string;
-  amount: number;
-  currency: string;
-  status: PaymentStatus;
-  expires_at: string;
-};
-
-type PaymentPrepare = {
-  qr_code_url?: string;
-  pay_url?: string;
-  expires_at?: string;
-};
-
-type PaymentStatusResponse = {
-  status: PaymentStatus;
-  paid_at?: string;
-  fail_reason?: string;
-};
-
-type VerifyResponse = {
-  ok: boolean;
-  redirect_url?: string;
-};
-
-const STORAGE_FORM = "geo_b_form";
-const STORAGE_ORDER = "geo_b_order";
-const STORAGE_PREF = "geo_b_pay_pref";
-const STORAGE_ATTEMPTS = "geo_b_attempts";
-
-const A_PAGE_URL =
-  "https://georank.com.cn/c948f8c7-825d-489a-802d-6dec928aeb5c";
-
-const API_BASE_URL = (import.meta as ImportMeta & { env: any }).env
-  .VITE_API_BASE_URL || "";
-const USE_MOCKS =
-  (import.meta as ImportMeta & { env: any }).env.VITE_USE_MOCKS === "true";
-
-const PAYMENT_TIMEOUT_MINUTES = 15;
-const MAX_RETRIES = 3;
-const MAX_ATTEMPTS = 3;
-
-const buildRedirectUrl = (orderId: string) =>
-  `${A_PAGE_URL}?order_id=${encodeURIComponent(orderId)}`;
-
-const timeout = (ms: number) =>
-  new Promise((_, reject) =>
-    setTimeout(() => reject(new Error("请求超时，请重试")), ms)
-  );
-
-const safeJson = async (res: Response) => {
-  const text = await res.text();
-  try {
-    return JSON.parse(text);
-  } catch (error) {
-    return { raw: text };
-  }
-};
-
-const requestJson = async <T,>(
-  path: string,
-  options: RequestInit = {},
-  retries = MAX_RETRIES
-): Promise<T> => {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= retries; attempt += 1) {
-    try {
-      const response = (await Promise.race([
-        fetch(`${API_BASE_URL}${path}`, {
-          headers: {
-            "Content-Type": "application/json",
-            ...(options.headers || {}),
-          },
-          ...options,
-        }),
-        timeout(10000),
-      ])) as Response;
-
-      if (!response.ok) {
-        const body = await safeJson(response);
-        throw new Error(body?.message || "请求失败，请稍后重试");
-      }
-      return (await response.json()) as T;
-    } catch (error) {
-      lastError = error;
-      if (attempt === retries) break;
-      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
-    }
-  }
-  throw lastError;
-};
-
-const buildMockQr = (orderId: string) => {
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'>
-  <rect width='220' height='220' fill='#fff'/>
-  <rect x='18' y='18' width='64' height='64' fill='#111'/>
-  <rect x='28' y='28' width='44' height='44' fill='#fff'/>
-  <rect x='36' y='36' width='28' height='28' fill='#111'/>
-  <rect x='138' y='18' width='64' height='64' fill='#111'/>
-  <rect x='148' y='28' width='44' height='44' fill='#fff'/>
-  <rect x='156' y='36' width='28' height='28' fill='#111'/>
-  <rect x='18' y='138' width='64' height='64' fill='#111'/>
-  <rect x='28' y='148' width='44' height='44' fill='#fff'/>
-  <rect x='36' y='156' width='28' height='28' fill='#111'/>
-  <rect x='110' y='110' width='12' height='12' fill='#111'/>
-  <rect x='130' y='120' width='12' height='12' fill='#111'/>
-  <rect x='150' y='140' width='12' height='12' fill='#111'/>
-  <rect x='110' y='150' width='12' height='12' fill='#111'/>
-  <text x='110' y='210' font-size='10' text-anchor='middle' fill='#777'>${orderId}</text>
-  </svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-};
-
-const mockCreateOrder = async (payload: {
-  email: string;
-  name?: string;
-  company?: string;
-}): Promise<OrderInfo> => {
-  const orderId = `MOCK-${Date.now()}`;
-  const expiresAt = new Date(
-    Date.now() + PAYMENT_TIMEOUT_MINUTES * 60 * 1000
-  ).toISOString();
-  return {
-    order_id: orderId,
-    amount: 9.9,
-    currency: "CNY",
-    status: "pending",
-    expires_at: expiresAt,
-  };
-};
-
-const mockPreparePayment = async (
-  orderId: string,
-  method: PaymentMethod
-): Promise<PaymentPrepare> => {
-  return {
-    qr_code_url: buildMockQr(`${method.toUpperCase()}-${orderId}`),
-    pay_url: "https://example.com/mock-pay",
-    expires_at: new Date(
-      Date.now() + PAYMENT_TIMEOUT_MINUTES * 60 * 1000
-    ).toISOString(),
-  };
-};
-
-const mockCheckStatus = async (): Promise<PaymentStatusResponse> => {
-  const stored = localStorage.getItem("geo_b_mock_status");
-  if (!stored) {
-    return { status: "pending" };
-  }
-  return JSON.parse(stored) as PaymentStatusResponse;
-};
-
-const mockVerify = async (orderId: string): Promise<VerifyResponse> => {
-  return { ok: true, redirect_url: buildRedirectUrl(orderId) };
-};
 
 const getStoredAttempts = () => {
   const raw = localStorage.getItem(STORAGE_ATTEMPTS);
@@ -262,42 +108,19 @@ const App: React.FC = () => {
   };
 
   const createOrder = async () => {
-    if (USE_MOCKS) {
-      return mockCreateOrder(formData);
-    }
-    return requestJson<OrderInfo>("/api/orders", {
-      method: "POST",
-      body: JSON.stringify(formData),
-    });
+    return createOrderApi(formData);
   };
 
   const preparePayment = async (orderId: string) => {
-    if (USE_MOCKS) {
-      return mockPreparePayment(orderId, method);
-    }
-    return requestJson<PaymentPrepare>("/api/payment/prepare", {
-      method: "POST",
-      body: JSON.stringify({ order_id: orderId, method }),
-    });
+    return preparePaymentApi(orderId, method);
   };
 
   const checkStatus = async (orderId: string) => {
-    if (USE_MOCKS) {
-      return mockCheckStatus();
-    }
-    return requestJson<PaymentStatusResponse>(
-      `/api/payment/status/${orderId}`,
-      {
-        method: "GET",
-      }
-    );
+    return checkStatusApi(orderId);
   };
 
   const verifyPayment = async (orderId: string) => {
-    if (USE_MOCKS) {
-      return mockVerify(orderId);
-    }
-    return requestJson<VerifyResponse>(`/api/payment/verify/${orderId}`);
+    return verifyPaymentApi(orderId);
   };
 
   const startPolling = useCallback(
@@ -569,24 +392,16 @@ const App: React.FC = () => {
           className="max-w-7xl mx-auto px-6 min-h-[90vh] flex flex-col md:flex-row items-center justify-between gap-16 py-20"
         >
           <div className="md:w-1/2 space-y-8 z-10">
-            <div className="inline-block px-3 py-1 bg-neutral-100 border border-neutral-200 rounded-full text-xs font-mono text-neutral-600 mb-2 reveal-element">
-              // GEO REPORT IN 3 STEPS
-            </div>
             <h1 className="text-5xl md:text-7xl font-black leading-[1.1] reveal-element delay-100">
-              9.9 元获取<br />
+              仅需 ¥9.9，破解品牌在<br />
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-neutral-900 via-neutral-600 to-neutral-900">
-                专属 GEO 报告
+                AI 搜索时代的增长密码
               </span>
             </h1>
             <p className="text-lg md:text-xl text-neutral-500 max-w-lg leading-relaxed reveal-element delay-200">
               30 秒内理解 GEO 为你带来的增量机会，支付后自动跳转生成报告。
               报告包含品牌可见度、竞品对比与优化建议。
             </p>
-            <div className="flex flex-wrap gap-3 text-sm text-neutral-500 reveal-element delay-200">
-              <span className="px-3 py-1 border border-neutral-200 rounded-full">3 步完成购买</span>
-              <span className="px-3 py-1 border border-neutral-200 rounded-full">15 分钟有效</span>
-              <span className="px-3 py-1 border border-neutral-200 rounded-full">支付后即刻跳转</span>
-            </div>
             <div className="flex flex-col sm:flex-row gap-4 pt-4 reveal-element delay-300">
               <button
                 type="button"
@@ -595,91 +410,93 @@ const App: React.FC = () => {
               >
                 立即购买
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  document.getElementById("flow")?.scrollIntoView({ behavior: "smooth" })
-                }
-                className="px-8 py-4 bg-white border border-neutral-200 text-black font-bold text-lg hover:bg-neutral-50 transition-all btn-click-effect"
-              >
-                了解流程
-              </button>
             </div>
           </div>
 
-          <div className="md:w-1/2 relative h-[500px] w-full flex items-center justify-center reveal-element delay-200">
+          <div className="md:w-1/2 relative h-[625px] w-full flex items-center justify-center reveal-element delay-200">
             <div className="absolute inset-0 bg-gradient-to-tr from-blue-50 to-orange-50 rounded-full opacity-60 blur-3xl"></div>
-            <svg viewBox="0 0 400 400" className="w-full h-full geo-shape drop-shadow-2xl">
-              <defs>
-                <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" style={{ stopColor: "#111", stopOpacity: 1 }} />
-                  <stop offset="100%" style={{ stopColor: "#555", stopOpacity: 1 }} />
-                </linearGradient>
-              </defs>
-              <circle cx="200" cy="200" r="60" fill="url(#grad1)" />
-              <circle
-                cx="200"
-                cy="200"
-                r="120"
-                stroke="#000"
-                strokeWidth="2"
-                fill="none"
-                opacity="0.1"
-                strokeDasharray="10 10"
-              />
-              <circle
-                cx="200"
-                cy="200"
-                r="160"
-                stroke="#000"
-                strokeWidth="1"
-                fill="none"
-                opacity="0.05"
-              />
-              <g className="geo-shape" style={{ animationDuration: "8s" }}>
-                <circle cx="320" cy="200" r="20" fill="#FF3B30" />
-                <line x1="260" y1="200" x2="300" y2="200" stroke="#000" strokeWidth="2" />
-              </g>
-              <g
-                className="geo-shape"
-                style={{ animationDuration: "12s", animationDirection: "reverse" }}
-              >
-                <rect x="100" y="80" width="40" height="40" fill="#fff" stroke="#000" strokeWidth="2" />
-                <line
-                  x1="140"
-                  y1="120"
-                  x2="180"
-                  y2="160"
-                  stroke="#000"
-                  strokeWidth="1"
-                  strokeDasharray="4"
-                />
-              </g>
-            </svg>
+            {/* 报告预览 Mockup */}
+            <div className="relative w-full max-w-md aspect-[4/3] bg-white rounded-2xl shadow-[0_20px_40px_rgba(0,0,0,0.1)] border border-neutral-100 overflow-hidden transform hover:scale-[1.02] transition-transform duration-500 group">
+              {/* 顶部装饰条 */}
+              <div className="bg-neutral-900 px-6 py-4 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-6 h-6 bg-white rounded-sm flex items-center justify-center">
+                    <img src={geoLogo} alt="G" className="w-4 h-4 object-contain" />
+                  </div>
+                  <span className="text-white text-[13px] font-bold tracking-widest uppercase">GEO Analysis Report</span>
+                </div>
+                <div className="text-[13px] text-neutral-400 font-mono">CONFIDENTIAL // AI INSIGHTS</div>
+              </div>
+              
+              {/* 报告主体内容 */}
+              <div className="p-8 space-y-8">
+                <div className="space-y-3">
+                  <div className="h-6 bg-neutral-900 rounded-sm w-3/4"></div>
+                  <div className="h-4 bg-neutral-100 rounded-sm w-1/2"></div>
+                </div>
+                
+                {/* 模拟图表区域 */}
+                <div className="relative pt-4 flex items-end gap-3 h-32 border-b border-neutral-100">
+                  <div className="flex-1 bg-neutral-900 rounded-t-sm transition-all duration-1000 group-hover:h-[80%]" style={{ height: '60%' }}></div>
+                  <div className="flex-1 bg-neutral-400 rounded-t-sm transition-all duration-1000 group-hover:h-[95%]" style={{ height: '85%' }}></div>
+                  <div className="flex-1 bg-neutral-200 rounded-t-sm transition-all duration-1000 group-hover:h-[60%]" style={{ height: '45%' }}></div>
+                  <div className="flex-1 bg-neutral-600 rounded-t-sm transition-all duration-1000 group-hover:h-[85%]" style={{ height: '70%' }}></div>
+                  <div className="flex-1 bg-neutral-100 rounded-t-sm transition-all duration-1000 group-hover:h-[100%]" style={{ height: '95%' }}></div>
+                  
+                  {/* 图表装饰线 */}
+                  <div className="absolute inset-0 flex flex-col justify-between py-2 pointer-events-none">
+                    <div className="w-full h-[1px] bg-neutral-50"></div>
+                    <div className="w-full h-[1px] bg-neutral-50"></div>
+                    <div className="w-full h-[1px] bg-neutral-50"></div>
+                  </div>
+                </div>
+                
+                {/* 关键指标展示 */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="p-4 bg-neutral-50 rounded-xl border border-neutral-100 group-hover:border-neutral-200 transition-colors">
+                    <div className="text-[13px] text-neutral-400 font-bold mb-1 uppercase tracking-tight">AI Visibility</div>
+                    <div className="text-2xl font-black text-neutral-900 font-mono">84.2<span className="text-sm ml-0.5">%</span></div>
+                  </div>
+                  <div className="p-4 bg-neutral-50 rounded-xl border border-neutral-100 group-hover:border-neutral-200 transition-colors">
+                    <div className="text-[13px] text-neutral-400 font-bold mb-1 uppercase tracking-tight">Market Share</div>
+                    <div className="text-2xl font-black text-green-600 font-mono">+12.5<span className="text-sm ml-0.5">%</span></div>
+                  </div>
+                </div>
+              </div>
+              
+              {/* 背景装饰卡片 */}
+              <div className="absolute -right-12 -top-12 w-40 h-52 bg-white/40 backdrop-blur-sm rounded-2xl shadow-xl border border-white/20 transform rotate-12 hidden lg:block -z-10"></div>
+              <div className="absolute -left-16 -bottom-8 w-60 h-40 bg-neutral-900/5 backdrop-blur-sm rounded-2xl border border-neutral-200 transform -rotate-6 hidden lg:block -z-10"></div>
+              
+              {/* 扫光动画效果 */}
+              <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-in-out"></div>
+            </div>
           </div>
         </section>
 
-        <section id="trust" className="max-w-7xl mx-auto px-6 py-24">
-          <div className="flex flex-col md:flex-row items-start md:items-end justify-between gap-12 mb-12">
-            <div className="max-w-2xl">
-              <h2 className="text-3xl md:text-5xl font-black mb-6 reveal-element">
-                让信任在 30 秒内建立
-              </h2>
-              <p className="text-lg text-neutral-500 reveal-element delay-100">
-                超过 300+ 网站已生成 GEO 报告，我们只用真实数据说话。
-              </p>
-            </div>
-            <div className="flex gap-6 text-sm">
-              <div className="px-6 py-3 bg-white border border-neutral-200 rounded-full shadow-sm">
-                4.8/5 客户评分
+        <section id="trust" className="py-24">
+          <div className="max-w-7xl mx-auto px-6 mb-12">
+            <div className="flex flex-col md:flex-row items-start md:items-end justify-between gap-12">
+              <div className="max-w-2xl">
+                <h2 className="text-3xl md:text-5xl font-black mb-6 reveal-element">
+                  赋能全球 300+ 行业领军企业优化 AI 曝光
+                </h2>
+                <p className="text-lg text-neutral-500 reveal-element delay-100">
+                  我们只用真实数据说话，让您的品牌在生成式 AI 搜索结果中脱颖而出。
+                </p>
               </div>
-              <div className="px-6 py-3 bg-white border border-neutral-200 rounded-full shadow-sm">
-                7 天退款保障
+              <div className="flex gap-6 text-sm">
+                <div className="px-6 py-3 bg-white border border-neutral-200 rounded-full shadow-sm">
+                  4.8/5 客户评分
+                </div>
+                <div className="px-6 py-3 bg-white border border-neutral-200 rounded-full shadow-sm">
+                  7 天退款保障
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="logo-wall rounded-2xl">
+          <div className="logo-wall">
             <div className="logo-track py-4">
               {logoLoop.map((src, index) => (
                 <div className="logo-item" key={`${src}-${index}`}>
@@ -700,65 +517,91 @@ const App: React.FC = () => {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 md:grid-rows-2 gap-8 h-auto">
-            <div className="md:col-span-1 md:row-span-2 bento-card p-10 flex flex-col justify-between reveal-element delay-100 relative overflow-hidden group min-h-[400px]">
-              <div className="absolute top-0 right-0 p-6 opacity-10 group-hover:opacity-20 transition-opacity">
-                <svg width="140" height="140" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z" />
-                </svg>
-              </div>
-              <div>
-                <div className="font-mono text-xs text-neutral-400 mb-6">01. VISIBILITY</div>
-                <h3 className="text-3xl font-bold mb-6 leading-tight">品牌可见度分析</h3>
-                <p className="text-neutral-600 leading-relaxed text-lg">
-                  评估你的品牌在 ChatGPT、Perplexity 等主流 AI 模型回答中的曝光频次。我们会分析你的品牌是否被列为首选推荐，并识别潜在的增长机会。
-                </p>
-              </div>
-              <div className="mt-10 pt-10 border-t border-neutral-100">
-                <ul className="space-y-4">
-                  <li className="flex items-center text-base font-semibold text-neutral-800">
-                    <span className="w-2.5 h-2.5 bg-green-500 rounded-full mr-4"></span>
-                    核心提及率统计
-                  </li>
-                  <li className="flex items-center text-base font-semibold text-neutral-800">
-                    <span className="w-2.5 h-2.5 bg-green-500 rounded-full mr-4"></span>
-                    推荐权重深度分析
-                  </li>
-                </ul>
-              </div>
-            </div>
-
-            <div className="md:col-span-2 bento-card p-10 flex flex-col md:flex-row items-center gap-10 reveal-element delay-200">
-              <div className="flex-1">
-                <div className="font-mono text-xs text-neutral-400 mb-4">02. COMPETITION</div>
-                <h3 className="text-3xl font-bold mb-4 leading-tight">竞品对比与空位</h3>
-                <p className="text-neutral-600 text-lg leading-relaxed">
-                  直观展示竞争对手在 AI 搜索中的优势领域，并为你寻找尚未被占领的语意空位，实现精准流量拦截。
-                </p>
-              </div>
-              <div className="w-full md:w-2/5 bg-neutral-50 rounded-xl border border-neutral-100 p-6 font-mono text-sm text-neutral-500 shadow-inner">
-                &gt; Competitor A: 85% 提及<br />
-                &gt; Your Brand: <span className="bg-yellow-100 text-black font-bold px-1.5 rounded">正在超越</span><br />
-                &gt; Opportunity: 发现 3 个蓝海关键词
-              </div>
-            </div>
-
-            <div className="md:col-span-2 bento-card p-10 bg-neutral-900 text-white reveal-element delay-300 relative overflow-hidden">
-              <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center h-full gap-8">
-                <div className="max-w-md">
-                  <div className="font-mono text-xs text-neutral-400 mb-4">03. ACTION PLAN</div>
-                  <h3 className="text-3xl font-bold mb-4 leading-tight">可执行优化建议</h3>
-                  <p className="text-neutral-400 text-lg leading-relaxed">
-                    不仅告诉你现状，更提供具体的优化路径：从内容重构到结构化数据注入，助你快速占领 AI 认知高地。
-                  </p>
-                </div>
-                <div className="p-4 border border-neutral-700 rounded-full">
-                  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.5">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            {/* Card 01 - Visibility */}
+            <div className="bento-card p-10 flex flex-col justify-between reveal-element delay-100 relative overflow-hidden group min-h-[600px]">
+              <div className="absolute -top-10 -right-10 w-40 h-40 bg-green-50 rounded-full opacity-50 blur-3xl group-hover:bg-green-100 transition-colors"></div>
+              <div className="relative z-10">
+                <div className="w-12 h-12 mb-8 bg-white/40 backdrop-blur-md border border-white/20 rounded-xl flex items-center justify-center shadow-sm">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-neutral-900">
+                    <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+                    <circle cx="12" cy="12" r="3" />
                   </svg>
                 </div>
+                <div className="font-mono text-[13px] text-neutral-400 mb-2 tracking-widest uppercase">01. Visibility</div>
+                <h3 className="text-2xl font-bold mb-4 leading-tight">品牌可见度分析</h3>
+                <p className="text-neutral-500 text-sm leading-relaxed mb-8">
+                  在 ChatGPT、Perplexity 等主流 AI 模型中的曝光频次统计。
+                </p>
+                <div className="space-y-2">
+                  <div className="text-5xl font-black text-neutral-900 font-mono tracking-tighter">84.2<span className="text-xl ml-1">%</span></div>
+                  <div className="text-xs font-bold text-green-600 uppercase tracking-wide">核心提及率统计</div>
+                </div>
               </div>
-              <div className="absolute -right-10 -bottom-10 w-56 h-56 bg-neutral-800 rounded-full opacity-50 blur-3xl"></div>
+              <div className="relative z-10 pt-8 border-t border-neutral-100 mt-auto">
+                <div className="flex items-center gap-2 text-xs font-bold text-neutral-400 uppercase">
+                  <span className="w-1.5 h-1.5 bg-green-500 rounded-full"></span>
+                  推荐权重深度分析
+                </div>
+              </div>
+            </div>
+
+            {/* Card 02 - Competition */}
+            <div className="bento-card p-10 flex flex-col justify-between reveal-element delay-200 relative overflow-hidden group min-h-[600px]">
+              <div className="absolute -top-10 -right-10 w-40 h-40 bg-blue-50 rounded-full opacity-50 blur-3xl group-hover:bg-blue-100 transition-colors"></div>
+              <div className="relative z-10">
+                <div className="w-12 h-12 mb-8 bg-white/40 backdrop-blur-md border border-white/20 rounded-xl flex items-center justify-center shadow-sm">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-neutral-900">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                  </svg>
+                </div>
+                <div className="font-mono text-[13px] text-neutral-400 mb-2 tracking-widest uppercase">02. Competition</div>
+                <h3 className="text-2xl font-bold mb-4 leading-tight">竞品对比与空位</h3>
+                <p className="text-neutral-500 text-sm leading-relaxed mb-8">
+                  寻找尚未被占领的语意空位，实现精准流量拦截。
+                </p>
+                <div className="space-y-2">
+                  <div className="text-5xl font-black text-neutral-900 font-mono tracking-tighter">10<span className="text-xl ml-1">+</span></div>
+                  <div className="text-xs font-bold text-blue-600 uppercase tracking-wide">识别竞品转化漏斗</div>
+                </div>
+              </div>
+              <div className="relative z-10 pt-8 border-t border-neutral-100 mt-auto">
+                <div className="flex items-center gap-2 text-xs font-bold text-neutral-400 uppercase">
+                  <span className="w-1.5 h-1.5 bg-blue-500 rounded-full"></span>
+                  精准拦截蓝海词
+                </div>
+              </div>
+            </div>
+
+            {/* Card 03 - Action Plan */}
+            <div className="bento-card p-10 flex flex-col justify-between reveal-element delay-300 relative overflow-hidden group min-h-[600px]">
+              <div className="absolute -top-10 -right-10 w-40 h-40 bg-orange-50 rounded-full opacity-50 blur-3xl group-hover:bg-orange-100 transition-colors"></div>
+              <div className="relative z-10">
+                <div className="w-12 h-12 mb-8 bg-white/40 backdrop-blur-md border border-white/20 rounded-xl flex items-center justify-center shadow-sm">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-neutral-900">
+                    <path d="m12 14 4-4" />
+                    <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+                  </svg>
+                </div>
+                <div className="font-mono text-[13px] text-neutral-400 mb-2 tracking-widest uppercase">03. Action Plan</div>
+                <h3 className="text-2xl font-bold mb-4 leading-tight">可执行优化建议</h3>
+                <p className="text-neutral-500 text-sm leading-relaxed mb-8">
+                  从内容重构到结构化数据注入，助你快速占领 AI 认知高地。
+                </p>
+                <div className="space-y-2">
+                  <div className="text-5xl font-black text-neutral-900 font-mono tracking-tighter">3<span className="text-xl ml-1">步</span></div>
+                  <div className="text-xs font-bold text-orange-600 uppercase tracking-wide">落地执行路径</div>
+                </div>
+              </div>
+              <div className="relative z-10 pt-8 border-t border-neutral-100 mt-auto">
+                <div className="flex items-center gap-2 text-xs font-bold text-neutral-400 uppercase">
+                  <span className="w-1.5 h-1.5 bg-orange-500 rounded-full"></span>
+                  占领认知高地
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -1020,33 +863,6 @@ const App: React.FC = () => {
           )}
         </section>
 
-        <section id="flow" className="max-w-7xl mx-auto px-6 py-24 relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-red-50 rounded-full opacity-30 blur-3xl -translate-y-1/2 translate-x-1/2"></div>
-          <div className="mb-14">
-            <h2 className="text-3xl md:text-4xl font-black reveal-element">支付后会发生什么？</h2>
-            <div className="h-1 w-20 bg-red-600 mt-6 reveal-element delay-100"></div>
-            <p className="text-neutral-500 mt-6 max-w-xl reveal-element delay-100">
-              支付成功后系统会自动跳转到 A 页面，继续填写需求并生成报告。整个过程全自动化，无需等待人工审核。
-            </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6 relative z-10">
-            {[
-              { title: "支付成功", desc: "实时到账校验" },
-              { title: "自动跳转", desc: "毫秒级重定向" },
-              { title: "填写需求", desc: "定制化参数输入" },
-              { title: "生成报告", desc: "AI 深度全量分析" },
-            ].map((item, index) => (
-              <div key={item.title} className="bento-card p-6 reveal-element group">
-                <div className="text-sm font-mono text-neutral-400 mb-4 flex items-center">
-                  <span className="w-2 h-2 bg-red-600 rounded-full mr-2 opacity-0 group-hover:opacity-100 transition-opacity"></span>
-                  STEP 0{index + 1}
-                </div>
-                <div className="text-lg font-bold mb-1">{item.title}</div>
-                <div className="text-sm text-neutral-500">{item.desc}</div>
-              </div>
-            ))}
-          </div>
-        </section>
       </main>
 
       <div

@@ -10,6 +10,10 @@
   --color-glass-border: rgba(0, 0, 0, 0.08);
 }
 
+html {
+    font-size: 125%; /* 增加全局字号 25% */
+}
+
 :root {
     --swiss-red: var(--color-swiss-red);
     --deep-ink: var(--color-deep-ink);
@@ -115,13 +119,13 @@ h1, h2, h3, .font-heading {
     position: relative;
     width: 100%;
     background: #ffffff;
-    border: 1px solid var(--glass-border);
+    /* Removed border to make it look seamless */
 }
 
 .logo-track {
     display: flex;
     width: max-content;
-    animation: scroll-x 35s linear infinite;
+    animation: scroll-x 60s linear infinite; /* Slower animation for better visibility */
 }
 
 .logo-wall:hover .logo-track {
@@ -132,20 +136,22 @@ h1, h2, h3, .font-heading {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0 28px;
-    height: 72px;
+    padding: 0 60px; /* Increased padding for "wider" feel */
+    height: 140px; /* Increased height */
 }
 
 .logo-item img {
-    max-height: 42px;
+    max-height: 80px; /* Increased logo size */
     width: auto;
-    filter: grayscale(100%) opacity(0.6);
-    transition: filter 0.4s ease, transform 0.4s ease;
+    filter: grayscale(100%);
+    opacity: 0.5;
+    transition: all 0.4s ease;
 }
 
 .logo-item:hover img {
-    filter: grayscale(0%) opacity(1);
-    transform: translateY(-2px);
+    transform: scale(1.1);
+    filter: grayscale(0%);
+    opacity: 1;
 }
 
 @keyframes scroll-x {
